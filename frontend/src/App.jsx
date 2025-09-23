@@ -1,11 +1,49 @@
 // frontend/src/App.jsx
 import { useEffect, useState } from "react";
 
-// ถ้าเซ็ต VITE_API_BASE (prod) จะเรียกโดเมนเต็ม
-// ถ้าไม่เซ็ต (dev) จะ fallback เป็น path สั้นๆ เพื่อให้วิ่งผ่าน Vite proxy
-const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/+$/, "");
-const api = (path, options = {}) =>
-  fetch(`${API_BASE}${path}`, { cache: "no-store", ...options });
+/** ===== API base detection =====
+ * - Prod (Vercel): แนะนำตั้ง VITE_API_BASE ใน Project Settings
+ * - ถ้าไม่ได้ตั้ง และอยู่โหมด prod => ใช้ PROD_FALLBACK_API แทน (แก้ค่าให้ตรงกับ Render ของคุณ)
+ * - Dev (vite): ไม่ตั้งอะไร -> ใช้ /api/* ผ่าน proxy ได้
+ */
+const PROD_FALLBACK_API = "https://testcomoa.onrender.com"; // <-- แก้เป็น URL Render ของคุณหากไม่ตรง
+const RAW_API_BASE =
+  (import.meta.env.VITE_API_BASE && import.meta.env.VITE_API_BASE.trim()) ||
+  (import.meta.env.PROD ? PROD_FALLBACK_API : "");
+const API_BASE = (RAW_API_BASE || "").replace(/\/+$/, "");
+
+// helper: เรียก API + ตรวจว่าได้ JSON จริง (แก้ no-empty โดยไม่มี catch ว่าง)
+async function api(path, options = {}) {
+  const res = await fetch(`${API_BASE}${path}`, {
+    cache: "no-store",
+    ...options,
+  });
+  const ct = res.headers.get("content-type") || "";
+
+  // อ่านตัวอย่างข้อความเวลาเกิดข้อผิดพลาด (ป้องกัน no-empty)
+  async function safeSnippet() {
+    try {
+      const txt = await res.text();
+      return txt.slice(0, 160);
+    } catch {
+      return "";
+    }
+  }
+
+  if (!res.ok) {
+    const snippet = await safeSnippet();
+    throw new Error(`HTTP ${res.status} from ${path}: ${snippet}`);
+  }
+
+  if (!ct.includes("application/json")) {
+    const snippet = await safeSnippet();
+    throw new Error(
+      `Non-JSON response from ${path}. Check VITE_API_BASE/rewrites. Snippet: ${snippet}`
+    );
+  }
+
+  return res.json();
+}
 
 export default function App() {
   const [msg, setMsg] = useState("Loading...");
@@ -19,13 +57,11 @@ export default function App() {
     const ac = new AbortController();
     (async () => {
       try {
-        const r = await api("/api/hello", { signal: ac.signal });
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-        const d = await r.json();
+        const d = await api("/api/hello", { signal: ac.signal });
         setMsg(d?.message ?? "No message");
       } catch (e) {
         if (e.name !== "AbortError") {
-          setMsg("Error loading message");
+          setMsg(String(e.message || "Error loading message"));
           console.error(e);
         }
       }
@@ -35,12 +71,11 @@ export default function App() {
 
   // โหลดคอมเมนต์
   const loadComments = async (signal) => {
-    const r = await api("/api/comments", { signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    const d = await r.json();
+    const d = await api("/api/comments", { signal });
     setComments(d?.comments ?? []);
   };
 
+  // โพลคอมเมนต์ทุก 3 วิ
   useEffect(() => {
     let alive = true;
     const ac = new AbortController();
@@ -53,7 +88,6 @@ export default function App() {
       }
     })();
 
-    // โพลทุก 3 วิ
     const id = setInterval(async () => {
       if (!alive) return;
       const pollAC = new AbortController();
@@ -79,18 +113,16 @@ export default function App() {
     if (!body) return setError("Please type a comment");
     setPosting(true);
     try {
-      const r = await api("/api/comments", {
+      const created = await api("/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: body }),
       });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const created = await r.json();
-      setComments((prev) => [...prev, created]); // แทรกท้ายทันที
+      setComments((prev) => [...prev, created]);
       setText("");
     } catch (e) {
       console.error(e);
-      setError("Failed to post comment");
+      setError(String(e.message || "Failed to post comment"));
     } finally {
       setPosting(false);
     }
@@ -105,6 +137,11 @@ export default function App() {
       }}
     >
       <h1 style={{ marginBottom: 8 }}>{msg}</h1>
+
+      {/* แถบดีบักเล็ก ๆ ช่วยเช็คว่าใช้ API ไหน (ลบได้) */}
+      <div style={{ fontSize: 12, color: "#666", marginBottom: 16 }}>
+        API: {API_BASE ? API_BASE : "(dev via /api proxy)"}
+      </div>
 
       <section style={{ marginTop: 16 }}>
         <h2 style={{ fontSize: 18, marginBottom: 8 }}>Comments</h2>
