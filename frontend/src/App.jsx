@@ -1,4 +1,11 @@
+// frontend/src/App.jsx
 import { useEffect, useState } from "react";
+
+// ถ้าเซ็ต VITE_API_BASE (prod) จะเรียกโดเมนเต็ม
+// ถ้าไม่เซ็ต (dev) จะ fallback เป็น path สั้นๆ เพื่อให้วิ่งผ่าน Vite proxy
+const API_BASE = (import.meta.env.VITE_API_BASE || "").replace(/\/+$/, "");
+const api = (path, options = {}) =>
+  fetch(`${API_BASE}${path}`, { cache: "no-store", ...options });
 
 export default function App() {
   const [msg, setMsg] = useState("Loading...");
@@ -9,36 +16,59 @@ export default function App() {
 
   // โหลดข้อความหลัก
   useEffect(() => {
+    const ac = new AbortController();
     (async () => {
       try {
-        const r = await fetch("/api/hello", { cache: "no-store" });
+        const r = await api("/api/hello", { signal: ac.signal });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const d = await r.json();
         setMsg(d?.message ?? "No message");
       } catch (e) {
-        setMsg("Error loading message");
-        console.error(e);
+        if (e.name !== "AbortError") {
+          setMsg("Error loading message");
+          console.error(e);
+        }
       }
     })();
+    return () => ac.abort();
   }, []);
 
   // โหลดคอมเมนต์
-  const loadComments = async () => {
-    try {
-      const r = await fetch("/api/comments", { cache: "no-store" });
-      if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      const d = await r.json();
-      setComments(d?.comments ?? []);
-    } catch (e) {
-      console.error(e);
-    }
+  const loadComments = async (signal) => {
+    const r = await api("/api/comments", { signal });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const d = await r.json();
+    setComments(d?.comments ?? []);
   };
 
   useEffect(() => {
-    loadComments();
-    // ถ้าอยากอัปเดตอัตโนมัติทุก 3 วิ เปิด polling ด้านล่าง
-    const id = setInterval(loadComments, 3000);
-    return () => clearInterval(id);
+    let alive = true;
+    const ac = new AbortController();
+
+    (async () => {
+      try {
+        await loadComments(ac.signal);
+      } catch (e) {
+        if (e.name !== "AbortError") console.error(e);
+      }
+    })();
+
+    // โพลทุก 3 วิ
+    const id = setInterval(async () => {
+      if (!alive) return;
+      const pollAC = new AbortController();
+      try {
+        await loadComments(pollAC.signal);
+      } catch (e) {
+        if (e.name !== "AbortError") console.error(e);
+      }
+    }, 3000);
+
+    return () => {
+      alive = false;
+      ac.abort();
+      clearInterval(id);
+    };
   }, []);
 
   // ส่งคอมเมนต์ใหม่
@@ -49,14 +79,14 @@ export default function App() {
     if (!body) return setError("Please type a comment");
     setPosting(true);
     try {
-      const r = await fetch("/api/comments", {
+      const r = await api("/api/comments", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text: body }),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const created = await r.json();
-      setComments((prev) => [...prev, created]); // แทรกท้าย
+      setComments((prev) => [...prev, created]); // แทรกท้ายทันที
       setText("");
     } catch (e) {
       console.error(e);
