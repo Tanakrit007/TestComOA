@@ -13,27 +13,27 @@ app.use(compression());
 app.use(express.json({ limit: "100kb" }));
 
 // ✅ ---- CORS allowlist ----
-// เพิ่ม origin ของ Vercel ที่จะอนุญาต
+// เพิ่ม origin ของ frontend (Vercel + localhost dev)
 const allowList = [
-  "https://test-com-oa.vercel.app", // ← โปรดแก้ให้ตรงกับโดเมนของ frontend
+  "https://test-com-oa.vercel.app", // ⚡ frontend บน Vercel
   "http://localhost:5173",          // สำหรับ dev mode (Vite)
 ];
 
 const corsOptions = {
   origin(origin, cb) {
-    // อนุญาตการเรียกจาก Postman หรือ health check ที่ไม่มี origin
+    // อนุญาตคำขอจาก Postman/healthz ที่ไม่มี origin
     if (!origin) return cb(null, true);
-    if (allowList.includes(origin)) {
-      return cb(null, true);
-    }
+    if (allowList.includes(origin)) return cb(null, true);
+
     console.warn("❌ CORS blocked request from:", origin);
     return cb(new Error("Not allowed by CORS"));
   },
   credentials: true,
 };
 
+// ✅ ใช้ regex เพื่อหลีกเลี่ยง PathError ของ Express 5
 app.use(cors(corsOptions));
-app.options("*", cors(corsOptions)); // ✅ รองรับ preflight
+app.options(/.*/, cors(corsOptions)); // รองรับ preflight ทุกเส้นทาง
 
 // ---- Routes ----
 app.get("/", (_req, res) => {
@@ -54,9 +54,13 @@ app.get("/api/hello", (_req, res) => {
   res.json({ message: "Hello from backend!" });
 });
 
-let comments = [{ id: 1, text: "First comment!", createdAt: new Date().toISOString() }];
+let comments = [
+  { id: 1, text: "First comment!", createdAt: new Date().toISOString() },
+];
 
-app.get("/api/comments", (_req, res) => res.json({ comments }));
+app.get("/api/comments", (_req, res) => {
+  res.json({ comments });
+});
 
 app.post("/api/comments", (req, res) => {
   const text = String(req.body?.text || "").trim();
@@ -70,6 +74,7 @@ app.post("/api/comments", (req, res) => {
 
   comments.push(newComment);
   if (comments.length > 5) comments = comments.slice(-5);
+
   res.status(201).json(newComment);
 });
 
